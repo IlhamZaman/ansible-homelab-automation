@@ -76,9 +76,9 @@ Installed using `pipx`, I use Ansible to automate the management of my Hyperviso
 
 ## Configuration
 
-Ansible Installation:
-- pipx ensurepath
-- pipx install --include-deps ansible
+Ansible Installation Commands via `pipx`:
+- `pipx ensurepath`
+- `pipx install --include-deps ansible`
 
 The included `inventory.ini` and `ansible.cfg` files use placeholders for private information such as:
 
