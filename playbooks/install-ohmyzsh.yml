@@ -1,0 +1,334 @@
+---
+- name: Install and configure Oh My Zsh on Linux houses
+  hosts: linux_maintenance_targets
+  become: true
+
+  vars:
+    # ----------------------------------------------------------
+    # Managed interactive users
+    #
+    # Most Linux hosts:
+    #   $USER
+    #
+    # Exceptions:
+    #   Proxmox      -> $ANSIBLE_USER + $USER
+    #   Monitoring   -> $USER
+    #   Jellyfin     -> $USER
+    # ----------------------------------------------------------
+
+    ohmyzsh_users_by_host:
+      proxmox:
+        - $ANSIBLE_USER
+        - $USER
+
+      monitoring-lxc:
+        - $USER
+
+      jellyfin:
+        - $USER
+
+    ohmyzsh_users: >-
+      {{
+        ohmyzsh_users_by_host.get(
+          inventory_hostname,
+          ['$USER']
+        )
+      }}
+
+    ohmyzsh_plugins:
+      - name: zsh-autosuggestions
+        repo: https://github.com/zsh-users/zsh-autosuggestions.git
+
+      - name: zsh-syntax-highlighting
+        repo: https://github.com/zsh-users/zsh-syntax-highlighting.git
+
+      - name: you-should-use
+        repo: https://github.com/MichaelAquilina/zsh-you-should-use.git
+
+      - name: zsh-bat
+        repo: https://github.com/fdellwing/zsh-bat.git
+
+
+  # ============================================================
+  # Controller-side checks
+  # ============================================================
+
+  pre_tasks:
+
+    - name: Check managed ZSH files on Ansible controller
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ playbook_dir }}/../files/zshrc"
+        - "{{ playbook_dir }}/../files/p10k-ssh.zsh"
+        - "{{ playbook_dir }}/../files/p10k-local.zsh"
+      register: managed_zsh_files
+      delegate_to: localhost
+      become: false
+      run_once: true
+
+    - name: Verify managed ZSH files exist
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+          - item.stat.isreg
+        fail_msg: "Required managed ZSH file is missing: {{ item.item }}"
+      loop: "{{ managed_zsh_files.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      delegate_to: localhost
+      become: false
+      run_once: true
+
+
+  tasks:
+
+    # ==========================================================
+    # Prerequisites
+    #
+    # acl provides setfacl, which Ansible needs when connecting
+    # as one unprivileged user and becoming another unprivileged
+    # user, such as ansible -> ilhamz on Proxmox.
+    # ==========================================================
+
+    - name: Ensure ZSH, Git, and ACL support are installed
+      ansible.builtin.package:
+        name:
+          - zsh
+          - git
+          - acl
+        state: present
+
+
+    # ==========================================================
+    # Account discovery
+    #
+    # getent is read-only, so explicitly allow it to execute
+    # during Ansible --check mode.
+    # ==========================================================
+
+    - name: Look up managed ZSH accounts
+      ansible.builtin.command:
+        argv:
+          - getent
+          - passwd
+          - "{{ item }}"
+      loop: "{{ ohmyzsh_users }}"
+      register: ohmyzsh_account_lookup
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      loop_control:
+        label: "{{ item }}"
+
+    - name: Verify managed ZSH accounts exist
+      ansible.builtin.assert:
+        that:
+          - item.rc == 0
+          - item.stdout | length > 0
+          - item.stdout.split(':') | length >= 7
+        fail_msg: >-
+          Managed ZSH account {{ item.item }} does not exist
+          on {{ inventory_hostname }}.
+      loop: "{{ ohmyzsh_account_lookup.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+
+    # ==========================================================
+    # ZSH executable
+    #
+    # Do not execute in check mode because ZSH may only be
+    # scheduled for installation by the package task above.
+    # ==========================================================
+
+    - name: Find ZSH executable
+      ansible.builtin.command:
+        argv:
+          - sh
+          - -c
+          - command -v zsh
+      register: zsh_path
+      changed_when: false
+      when: not ansible_check_mode
+
+
+    # ==========================================================
+    # Oh My Zsh
+    #
+    # Skip during check mode because the repository won't
+    # actually exist for dependent plugin/theme operations.
+    # ==========================================================
+
+    - name: Install Oh My Zsh
+      ansible.builtin.git:
+        repo: https://github.com/ohmyzsh/ohmyzsh.git
+        dest: "{{ item.stdout.split(':')[5] }}/.oh-my-zsh"
+        depth: 1
+        update: true
+      become_user: "{{ item.item }}"
+      loop: "{{ ohmyzsh_account_lookup.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: not ansible_check_mode
+
+
+    # ==========================================================
+    # Powerlevel10k
+    # ==========================================================
+
+    - name: Install Powerlevel10k
+      ansible.builtin.git:
+        repo: https://github.com/romkatv/powerlevel10k.git
+        dest: >-
+          {{ item.stdout.split(':')[5] }}/.oh-my-zsh/custom/themes/powerlevel10k
+        depth: 1
+        update: true
+      become_user: "{{ item.item }}"
+      loop: "{{ ohmyzsh_account_lookup.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: not ansible_check_mode
+
+
+    # ==========================================================
+    # Oh My Zsh custom plugins
+    # ==========================================================
+
+    - name: Install custom Oh My Zsh plugins
+      ansible.builtin.git:
+        repo: "{{ item.1.repo }}"
+        dest: >-
+          {{ item.0.stdout.split(':')[5] }}/.oh-my-zsh/custom/plugins/{{ item.1.name }}
+        depth: 1
+        update: true
+      become_user: "{{ item.0.item }}"
+      loop: >-
+        {{
+          ohmyzsh_account_lookup.results
+          | product(ohmyzsh_plugins)
+          | list
+        }}
+      loop_control:
+        label: "{{ item.0.item }} -> {{ item.1.name }}"
+      when: not ansible_check_mode
+
+
+    # ==========================================================
+    # Managed .zshrc
+    #
+    # SSH:
+    #   ~/.p10k-ssh.zsh
+    #
+    # Local console:
+    #   ~/.p10k-local.zsh
+    # ==========================================================
+
+    - name: Deploy managed .zshrc
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/zshrc"
+        dest: "{{ item.stdout.split(':')[5] }}/.zshrc"
+        owner: "{{ item.item }}"
+        group: "{{ item.item }}"
+        mode: "0644"
+      loop: "{{ ohmyzsh_account_lookup.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+
+    # ==========================================================
+    # Nerd Font / SSH Powerlevel10k configuration
+    # ==========================================================
+
+    - name: Deploy Nerd Font Powerlevel10k configuration
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/p10k-ssh.zsh"
+        dest: "{{ item.stdout.split(':')[5] }}/.p10k-ssh.zsh"
+        owner: "{{ item.item }}"
+        group: "{{ item.item }}"
+        mode: "0644"
+      loop: "{{ ohmyzsh_account_lookup.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+
+    # ==========================================================
+    # ASCII / local-console Powerlevel10k configuration
+    # ==========================================================
+
+    - name: Deploy ASCII Powerlevel10k configuration
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/p10k-local.zsh"
+        dest: "{{ item.stdout.split(':')[5] }}/.p10k-local.zsh"
+        owner: "{{ item.item }}"
+        group: "{{ item.item }}"
+        mode: "0644"
+      loop: "{{ ohmyzsh_account_lookup.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+
+    # ==========================================================
+    # Login shell
+    # ==========================================================
+
+    - name: Set ZSH as login shell
+      ansible.builtin.user:
+        name: "{{ item.item }}"
+        shell: "{{ zsh_path.stdout }}"
+      loop: "{{ ohmyzsh_account_lookup.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: not ansible_check_mode
+
+
+    # ==========================================================
+    # Verification
+    # ==========================================================
+
+    - name: Verify managed ZSH configuration files
+      ansible.builtin.command:
+        argv:
+          - sh
+          - -c
+          - >-
+            test -f "$1/.zshrc"
+            && test -f "$1/.p10k-ssh.zsh"
+            && test -f "$1/.p10k-local.zsh"
+          - sh
+          - "{{ item.stdout.split(':')[5] }}"
+      loop: "{{ ohmyzsh_account_lookup.results }}"
+      changed_when: false
+      loop_control:
+        label: "{{ item.item }}"
+      when: not ansible_check_mode
+
+    - name: Verify ZSH login shell
+      ansible.builtin.command:
+        argv:
+          - getent
+          - passwd
+          - "{{ item.item }}"
+      loop: "{{ ohmyzsh_account_lookup.results }}"
+      register: final_account_state
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      loop_control:
+        label: "{{ item.item }}"
+      when: not ansible_check_mode
+
+    - name: Assert ZSH is configured as login shell
+      ansible.builtin.assert:
+        that:
+          - item.stdout.split(':')[6] == zsh_path.stdout
+        fail_msg: >-
+          {{ item.item.item }} on {{ inventory_hostname }}
+          does not have ZSH configured as its login shell.
+        success_msg: >-
+          {{ item.item.item }} on {{ inventory_hostname }}
+          is configured for ZSH.
+      loop: "{{ final_account_state.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item.item }}"
+      when: not ansible_check_mode
