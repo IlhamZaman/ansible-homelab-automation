@@ -45,6 +45,7 @@ I used Ansible to automate the management of my Hypervisor, TrueNAS, Linux virtu
 |---|---|---|
 | `baseline-packages.yml` | Installs basic tools on managed Linux systems | Helps with quickly preparing and replicating systems |
 | `install-qemu-agent.yml` | Installs and starts the QEMU Guest Agent on managed Linux VMs | Allows for better VM monitoring and management through Proxmox |
+| `install-ohmyzsh.yml` | Installs and configures ZSH user shell with Oh My ZSH and other plugins on managed Linux VMs and LXCs | Allows for better shell control and customizability |
 | `health-check.yml` | Checks uptime, disk usage, memory usage, and failed services on managed Linux systems | Provides a quick health overview of VMs and LXCs |
 | `truenas-health-check.yml` | Checks TrueNAS middleware readiness, version, and active alerts | Provides a quick TrueNAS health overview |
 | `check-services.yml` | Checks the status of important services on managed systems | Verifies Proxmox, Nginx, Cloudflare Tunnel, Homepage, Uptime Kuma, Jellyfin, Technitium DNS, Prometheus, Grafana, and exporters are running |
