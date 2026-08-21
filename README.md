@@ -5,7 +5,7 @@ Installed using `pipx`, I use Ansible to automate the management of my Hyperviso
 ## Architecture
 
 - Hypervisor: Proxmox Virtual Environment 
-- Control Node: AlmaLinux 9 Management VM
+- Control Node: AlmaLinux 10 Management VM
 - Managed Services:
   - Proxmox VE Hypervisor
   - Monitoring LXC
