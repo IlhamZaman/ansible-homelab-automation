@@ -1,6 +1,6 @@
 # Ansible Homelab Automation 
 
-I used Ansible to automate the management of my Hypervisor, TrueNAS, Linux virtual machines, and Linux containers. It handles tasks such as backing up important configuration files, updating systems, checking service health, determining whether a reboot is needed, and safely rebooting systems during maintenance.
+Installed using `pipx`, I use Ansible to automate the management of my Hypervisor, TrueNAS, Linux virtual machines, and Linux containers. It handles tasks such as backing up important configuration files, updating systems, checking service health, determining whether a reboot is needed, and safely rebooting systems during maintenance.
 
 ## Architecture
 
@@ -75,6 +75,10 @@ I used Ansible to automate the management of my Hypervisor, TrueNAS, Linux virtu
 | `reboot-vms.sh` | Runs the Linux VM and LXC reboot playbook |
 
 ## Configuration
+
+Ansible Installation:
+- pipx ensurepath
+- pipx install --include-deps ansible
 
 The included `inventory.ini` and `ansible.cfg` files use placeholders for private information such as:
 
