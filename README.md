@@ -13,7 +13,7 @@ Installed using `pipx`, I use Ansible to automate the management of my Hyperviso
   - Cloudflare Gateway VM (Ubuntu Server 26.04)
   - Hermes Agent VM (Ubuntu Server 26.04)
   - TrueNAS SCALE
-  - Jellyfin VM (Debian 13.4)
+  - Jellyfin K3s cluster (three Debian nodes: main, failover, and control plane)
   - Immich VM (Debian 13.4)
   - Personal Minecraft Server VMs (Debian 13.4)
   - Technitium DNS VM (openSUSE Leap)
@@ -31,7 +31,7 @@ Installed using `pipx`, I use Ansible to automate the management of my Hyperviso
 | `truenas_servers` | TrueNAS SCALE VM |
 | `ubuntu_servers` | Ubuntu-based services such as Nginx and `cloudflared` |
 | `hermes_servers` | Ubuntu-based Hermes Agent VM |
-| `debian_servers` | Debian-based services such as Jellyfin, Immich, and Minecraft |
+| `debian_servers` | Debian-based services such as the three Jellyfin K3s nodes, Immich, and Minecraft |
 | `monitoring_servers` | Debian LXC running Prometheus, Grafana, and monitoring exporters |
 | `fedora_servers` | Fedora-based services such as Uptime Kuma and Homepage |
 | `opensuse_servers` | openSUSE-based services such as Technitium DNS |
@@ -45,10 +45,10 @@ Installed using `pipx`, I use Ansible to automate the management of my Hyperviso
 |---|---|---|
 | `baseline-packages.yml` | Installs basic tools on managed Linux systems | Helps with quickly preparing and replicating systems |
 | `install-qemu-agent.yml` | Installs and starts the QEMU Guest Agent on managed Linux VMs | Allows for better VM monitoring and management through Proxmox |
-| `install-ohmyzsh.yml` | Installs and configures ZSH user shell with Oh My ZSH and other plugins on managed Linux VMs and LXCs | Allows for better shell control and customizability |
+| `install-ohmyzsh.yml` | Installs and configures ZSH with Oh My Zsh, Powerlevel10k (SSH and local profiles), and plugins using the files/ templates | Allows for better shell control and customizability |
 | `health-check.yml` | Checks uptime, disk usage, memory usage, and failed services on managed Linux systems | Provides a quick health overview of VMs and LXCs |
 | `truenas-health-check.yml` | Checks TrueNAS middleware readiness, version, and active alerts | Provides a quick TrueNAS health overview |
-| `check-services.yml` | Checks the status of important services on managed systems | Verifies Proxmox, Nginx, Cloudflare Tunnel, Homepage, Uptime Kuma, Jellyfin, Technitium DNS, Prometheus, Grafana, and exporters are running |
+| `check-services.yml` | Checks the status of important services on managed systems | Verifies Proxmox, Nginx, Cloudflare Tunnel, Homepage, Uptime Kuma, Jellyfin K3s cluster readiness, deployment, PVC, Longhorn health, public Jellyfin endpoint, Technitium DNS, Prometheus, Grafana, and exporters |
 | `backup-configs.yml` | Backs up important configuration files from the Hypervisor, managed VMs, and LXCs | Keeps copies of SSH, hostname, fstab, service, Minecraft, and application configurations |
 | `update-all.yml` | Runs the individual update playbooks for all managed systems | Keeps the Hypervisor, VMs, LXC, TrueNAS, and Management VM patched |
 | `update-apt.yml` | Updates Ubuntu and Debian-based systems | Keeps Ubuntu, Debian, Hermes, and Monitoring systems patched |
@@ -85,6 +85,7 @@ The included `inventory.ini` and `ansible.cfg` files use placeholders for privat
 - IP addresses
 - SSH usernames
 - SSH private-key filenames
+- Per-host SSH usernames (some hosts use specialized service accounts)
 - TrueNAS SSH key paths
 
 Replace the placeholders locally before running the playbooks.
@@ -103,3 +104,22 @@ private_key_file = ~/.ssh/SSH-KEY-HERE
 
 [ssh_connection]
 ssh_args = -o UserKnownHostsFile=~/.ssh/known_hosts_ansible -o StrictHostKeyChecking=yes
+
+
+## Recent Configuration Updates
+
+I expanded the existing inventory to account for all three Jellyfin K3s nodes while retaining the original inventory groups. The `check-services.yml` playbook now validates K3s service status across the nodes, Kubernetes API and node readiness, Jellyfin deployment and pod readiness, its persistent volume and Longhorn volume health, and the externally accessible Jellyfin endpoint. I also updated the Uptime Kuma PM2 systemd check, baseline packages, AlmaLinux fact detection, and Oh My Zsh configuration.
+
+I added the `files/` templates required by the Oh My Zsh playbook and the `host_vars/kuma-homepage.yml` override from the active Ansible configuration. Local machine backups, recovery snapshots, and private `.git` metadata are intentionally excluded from this export.
+
+### Inventory Setup
+
+The checked-in `inventory.ini` deliberately retains the original `ansible_host=IP` and `ansible_user=$USER` placeholder style. Before using this repository, replace every `IP` and `$USER` token with actual values. **Ansible INI inventory variables do not perform shell expansion of `$USER`.** In particular, configure the appropriate per-host service accounts for Proxmox, the monitoring LXC, the Jellyfin K3s nodes, and TrueNAS. Replace `SSH-KEY-HERE` in both the inventory and `ansible.cfg` with the filename of your SSH key. Set up a dedicated `~/.ssh/known_hosts_ansible` file with verified host keys before running playbooks.
+
+```bash
+ansible-inventory -i inventory.ini --graph
+ansible all -m ping -i inventory.ini
+ansible-playbook -i inventory.ini playbooks/check-services.yml
+```
+
+The cluster check expects Kubernetes nodes named `jellyfin-main`, `jellyfin-failover`, and `jellyfin-k3s-control-plane`, and assumes the Jellyfin deployment is in namespace `media` with a `jellyfin-state` PVC backed by Longhorn. Adapt the check if those names change.

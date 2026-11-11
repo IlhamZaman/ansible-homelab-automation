@@ -113,14 +113,15 @@
         msg: "homepage is {{ homepage_status.status.ActiveState | default('not found') }}"
 
     - name: Check PM2 service for Uptime Kuma
-      ansible.builtin.command: systemctl list-units --type=service | grep pm2
+      ansible.builtin.systemd:
+        name: pm2-izaman.service
       register: pm2_status
-      changed_when: false
       failed_when: false
+      changed_when: false
 
-    - name: Show PM2 service result
+    - name: Show PM2 service status
       ansible.builtin.debug:
-        var: pm2_status.stdout_lines
+        msg: "pm2-izaman.service is {{ pm2_status.status.ActiveState | default('not found') }}"
 
 
 - name: Check Monitoring LXC services
@@ -170,20 +171,210 @@
         label: "{{ item.item }}"
 
 
-- name: Check Jellyfin service
-  hosts: jellyfin
+- name: Check Jellyfin K3s cluster and application
+  hosts: jellyfin-k3s-ctrl-plane
   become: true
+  gather_facts: false
+  vars:
+    jellyfin_k3s_inventory_hosts:
+      - jellyfin
+      - jellyfin-k3s
+      - jellyfin-k3s-ctrl-plane
+
   tasks:
-    - name: Check jellyfin
-      ansible.builtin.systemd:
-        name: jellyfin
-      register: jellyfin_status
-      failed_when: false
+    - name: Require K3s service active on each cluster house
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-active
+          - k3s
+      delegate_to: "{{ item }}"
+      loop: "{{ jellyfin_k3s_inventory_hosts }}"
+      register: jellyfin_k3s_service_status
       changed_when: false
 
-    - name: Show Jellyfin status
+    - name: Check K3s API readiness
+      ansible.builtin.command:
+        argv:
+          - k3s
+          - kubectl
+          - get
+          - --raw=/readyz
+      register: jellyfin_k3s_readyz
+      changed_when: false
+      failed_when: >-
+        jellyfin_k3s_readyz.rc != 0 or
+        (jellyfin_k3s_readyz.stdout | trim) != 'ok'
+
+    - name: Query K3s node readiness
+      ansible.builtin.command:
+        argv:
+          - k3s
+          - kubectl
+          - get
+          - nodes
+          - --no-headers
+      register: jellyfin_k3s_nodes
+      changed_when: false
+
+    - name: Require the expected three K3s nodes Ready
+      ansible.builtin.assert:
+        that:
+          - (jellyfin_k3s_nodes.stdout_lines | length) == 3
+          - >-
+            (jellyfin_k3s_nodes.stdout_lines
+             | select('match', '^\\S+\\s+Ready\\s+')
+             | list
+             | length) == 3
+          - "'jellyfin-failover' in jellyfin_k3s_nodes.stdout"
+          - "'jellyfin-k3s-control-plane' in jellyfin_k3s_nodes.stdout"
+          - "'jellyfin-main' in jellyfin_k3s_nodes.stdout"
+        fail_msg: "Jellyfin K3s node membership or readiness is incorrect"
+        success_msg: "All expected Jellyfin K3s nodes are Ready"
+
+    - name: Query Jellyfin deployment
+      ansible.builtin.command:
+        argv:
+          - k3s
+          - kubectl
+          - -n
+          - media
+          - get
+          - deployment
+          - jellyfin
+          - -o
+          - json
+      register: jellyfin_deployment_raw
+      changed_when: false
+
+    - name: Parse Jellyfin deployment data
+      ansible.builtin.set_fact:
+        jellyfin_deployment: "{{ jellyfin_deployment_raw.stdout | from_json }}"
+
+    - name: Require Jellyfin deployment available
+      ansible.builtin.assert:
+        that:
+          - (jellyfin_deployment.spec.replicas | int) >= 1
+          - (jellyfin_deployment.status.readyReplicas | default(0) | int) == (jellyfin_deployment.spec.replicas | int)
+          - (jellyfin_deployment.status.availableReplicas | default(0) | int) == (jellyfin_deployment.spec.replicas | int)
+          - (jellyfin_deployment.status.unavailableReplicas | default(0) | int) == 0
+        fail_msg: "Jellyfin Kubernetes deployment is not fully available"
+        success_msg: "Jellyfin Kubernetes deployment is fully available"
+
+    - name: Require Jellyfin pod Ready
+      ansible.builtin.command:
+        argv:
+          - k3s
+          - kubectl
+          - -n
+          - media
+          - wait
+          - --for=condition=Ready
+          - pod
+          - -l
+          - app=jellyfin
+          - --timeout=5s
+      register: jellyfin_pod_ready
+      changed_when: false
+
+    - name: Query Jellyfin pod inventory
+      ansible.builtin.command:
+        argv:
+          - k3s
+          - kubectl
+          - -n
+          - media
+          - get
+          - pods
+          - -l
+          - app=jellyfin
+          - --no-headers
+      register: jellyfin_pods
+      changed_when: false
+
+    - name: Require at least one Jellyfin pod
+      ansible.builtin.assert:
+        that:
+          - (jellyfin_pods.stdout_lines | length) >= 1
+        fail_msg: "No Jellyfin pod was found"
+        success_msg: "Jellyfin pod is Ready"
+
+    - name: Query Jellyfin state PVC
+      ansible.builtin.command:
+        argv:
+          - k3s
+          - kubectl
+          - -n
+          - media
+          - get
+          - pvc
+          - jellyfin-state
+          - -o
+          - json
+      register: jellyfin_pvc_raw
+      changed_when: false
+
+    - name: Parse Jellyfin state PVC data
+      ansible.builtin.set_fact:
+        jellyfin_pvc: "{{ jellyfin_pvc_raw.stdout | from_json }}"
+
+    - name: Require Jellyfin state PVC bound
+      ansible.builtin.assert:
+        that:
+          - jellyfin_pvc.status.phase == 'Bound'
+          - (jellyfin_pvc.spec.volumeName | default('') | length) > 0
+        fail_msg: "Jellyfin state PVC is not bound"
+        success_msg: "Jellyfin state PVC is bound"
+
+    - name: Query Jellyfin Longhorn volume
+      ansible.builtin.command:
+        argv:
+          - k3s
+          - kubectl
+          - -n
+          - longhorn-system
+          - get
+          - volumes.longhorn.io
+          - "{{ jellyfin_pvc.spec.volumeName }}"
+          - -o
+          - json
+      register: jellyfin_longhorn_raw
+      changed_when: false
+
+    - name: Parse Jellyfin Longhorn volume data
+      ansible.builtin.set_fact:
+        jellyfin_longhorn: "{{ jellyfin_longhorn_raw.stdout | from_json }}"
+
+    - name: Require Jellyfin Longhorn volume healthy
+      ansible.builtin.assert:
+        that:
+          - jellyfin_longhorn.status.state == 'attached'
+          - jellyfin_longhorn.status.robustness == 'healthy'
+        fail_msg: "Jellyfin Longhorn volume is not attached and healthy"
+        success_msg: "Jellyfin Longhorn volume is attached and healthy"
+
+    - name: Check public Jellyfin service path
+      ansible.builtin.uri:
+        url: https://jf.zaman-labs.dev/
+        method: GET
+        follow_redirects: safe
+        validate_certs: true
+        status_code: 200
+        return_content: false
+      delegate_to: management
+      become: false
+      register: jellyfin_public_health
+      changed_when: false
+
+    - name: Show Jellyfin K3s health summary
       ansible.builtin.debug:
-        msg: "jellyfin is {{ jellyfin_status.status.ActiveState | default('not found') }}"
+        msg:
+          - "K3s API readiness: {{ jellyfin_k3s_readyz.stdout | trim }}"
+          - "K3s nodes Ready: {{ jellyfin_k3s_nodes.stdout_lines | length }}/3"
+          - "Jellyfin deployment available: {{ jellyfin_deployment.status.availableReplicas | default(0) }}/{{ jellyfin_deployment.spec.replicas }}"
+          - "Jellyfin pods Ready: {{ jellyfin_pods.stdout_lines | length }}"
+          - "Longhorn volume: {{ jellyfin_longhorn.status.state }}/{{ jellyfin_longhorn.status.robustness }}"
+          - "Public Jellyfin HTTP status: {{ jellyfin_public_health.status }}"
 
 
 - name: Check Technitium service

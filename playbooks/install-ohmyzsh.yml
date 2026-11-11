@@ -7,31 +7,37 @@
     # ----------------------------------------------------------
     # Managed interactive users
     #
-    # Most Linux hosts:
-    #   $USER
+    # Most Linux houses:
+    #   izaman
     #
     # Exceptions:
-    #   Proxmox      -> $ANSIBLE_USER + $USER
-    #   Monitoring   -> $USER
-    #   Jellyfin     -> $USER
+    #   Proxmox      -> ansible + ilhamz
+    #   Monitoring   -> root
+    #   Jellyfin     -> jellyfin
     # ----------------------------------------------------------
 
     ohmyzsh_users_by_host:
       proxmox:
-        - $ANSIBLE_USER
-        - $USER
+        - ansible
+        - ilhamz
 
       monitoring-lxc:
-        - $USER
+        - root
 
       jellyfin:
-        - $USER
+        - jellyfin
+      
+      jellyfin-k3s:
+        - jellyfin
+
+      jellyfin-k3s-ctrl-plane:
+        - jellyfin
 
     ohmyzsh_users: >-
       {{
         ohmyzsh_users_by_host.get(
           inventory_hostname,
-          ['$USER']
+          ['izaman']
         )
       }}
 

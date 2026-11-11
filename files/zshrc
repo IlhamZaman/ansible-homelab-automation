@@ -1,0 +1,180 @@
+# ============================================================
+# ZSH / Oh My Zsh configuration
+#
+# SSH sessions:
+#   Full Powerlevel10k Nerd Font configuration.
+#
+# Local console sessions:
+#   ASCII-safe Powerlevel10k configuration.
+# ============================================================
+
+
+# ------------------------------------------------------------
+# Detect SSH session
+# ------------------------------------------------------------
+
+if [[ -n "${SSH_CONNECTION:-}" || -n "${SSH_TTY:-}" ]]; then
+  export ZAMAN_SSH_SESSION=1
+else
+  export ZAMAN_SSH_SESSION=0
+fi
+
+
+# ------------------------------------------------------------
+# Powerlevel10k instant prompt
+#
+# Enable only over SSH, where the client terminal is expected
+# to have Nerd Font support.
+# ------------------------------------------------------------
+
+if [[ "$ZAMAN_SSH_SESSION" == "1" ]]; then
+  if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
+    source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
+  fi
+fi
+
+
+# ------------------------------------------------------------
+# PATH
+# ------------------------------------------------------------
+
+export PATH="$HOME/bin:$HOME/.local/bin:/usr/local/bin:$PATH"
+
+
+# ------------------------------------------------------------
+# Oh My Zsh
+# ------------------------------------------------------------
+
+export ZSH="$HOME/.oh-my-zsh"
+
+ZSH_THEME="powerlevel10k/powerlevel10k"
+
+
+# ------------------------------------------------------------
+# Oh My Zsh update behavior
+# ------------------------------------------------------------
+
+zstyle ':omz:update' mode reminder
+
+
+# ------------------------------------------------------------
+# Oh My Zsh plugins
+# ------------------------------------------------------------
+
+plugins=(
+  git
+  zsh-autosuggestions
+  zsh-syntax-highlighting
+  you-should-use
+  zsh-bat
+)
+
+source "$ZSH/oh-my-zsh.sh"
+
+
+# ============================================================
+# User configuration
+# ============================================================
+
+
+# ------------------------------------------------------------
+# Preferred editor
+# ------------------------------------------------------------
+
+export EDITOR='vim'
+export VISUAL='vim'
+
+
+# ------------------------------------------------------------
+# History
+# ------------------------------------------------------------
+
+HISTFILE="$HOME/.zsh_history"
+HISTSIZE=10000
+SAVEHIST=10000
+
+setopt APPEND_HISTORY
+setopt SHARE_HISTORY
+setopt HIST_IGNORE_DUPS
+setopt HIST_IGNORE_ALL_DUPS
+setopt HIST_FIND_NO_DUPS
+
+
+# ------------------------------------------------------------
+# Completion
+# ------------------------------------------------------------
+
+zstyle ':completion:*' menu select
+zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'
+
+
+# ------------------------------------------------------------
+# General aliases
+# ------------------------------------------------------------
+
+alias ll='ls -lah'
+alias la='ls -A'
+
+alias ..='cd ..'
+alias ...='cd ../..'
+alias ....='cd ../../..'
+
+alias c='clear'
+
+alias grep='grep --color=auto'
+
+
+# ------------------------------------------------------------
+# Modern command replacements
+# ------------------------------------------------------------
+
+# Use lsd when available.
+if (( $+commands[lsd] )); then
+  alias ls='lsd'
+fi
+
+# zsh-bat handles bat/batcat automatically.
+# Do not manually alias cat='bat' here.
+
+
+# ------------------------------------------------------------
+# System administration aliases
+# ------------------------------------------------------------
+
+alias sc='systemctl'
+alias jc='journalctl'
+alias ports='ss -tulpn'
+alias dfh='df -h'
+alias duh='du -sh'
+
+
+# ============================================================
+# Powerlevel10k configuration selection
+# ============================================================
+
+if [[ "$ZAMAN_SSH_SESSION" == "1" ]]; then
+
+  # ----------------------------------------------------------
+  # SSH session
+  #
+  # The terminal on the client machine renders the prompt.
+  # Use full Nerd Font Powerlevel10k configuration.
+  # ----------------------------------------------------------
+
+  if [[ -f "$HOME/.p10k-ssh.zsh" ]]; then
+    source "$HOME/.p10k-ssh.zsh"
+  fi
+
+else
+
+  # ----------------------------------------------------------
+  # Local console / TTY / web console
+  #
+  # Avoid Nerd Font glyphs that Linux consoles may not render.
+  # ----------------------------------------------------------
+
+  if [[ -f "$HOME/.p10k-local.zsh" ]]; then
+    source "$HOME/.p10k-local.zsh"
+  fi
+
+fi
