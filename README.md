@@ -9,16 +9,16 @@ Installed using `pipx`, I use Ansible to automate the management of my Hyperviso
 - Managed Services:
   - Proxmox VE Hypervisor
   - Monitoring LXC
-  - AlmaLinux Management VM
+  - Management VM (AlmaLinux 10.3)
   - Cloudflare Gateway VM (Ubuntu Server 26.04)
   - Hermes Agent VM (Ubuntu Server 26.04)
   - TrueNAS SCALE
-  - Jellyfin K3s cluster (three Debian nodes: main, failover, and control plane)
+  - Jellyfin K3s cluster (three Debian 13.4 nodes: main, failover, and control plane)
   - Immich VM (Debian 13.4)
   - Personal Minecraft Server VMs (Debian 13.4)
   - Technitium DNS VM (openSUSE Leap)
   - Uptime Kuma / Homepage VM (Fedora Workstation 44)
-  - Gitea VM (Rocky Linux)
+  - Gitea VM (Rocky Linux 9.9)
 - Network: Private homelab LAN with no public SSH exposure
 - Remote Access: Local SSH access through SSH keys only
 - SSH Verification: Strict SSH host-key checking using a dedicated Ansible `known_hosts` file
