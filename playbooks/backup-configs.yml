@@ -126,13 +126,13 @@
 
 
 - name: Back up Minecraft server config
-  hosts: minecraft:minecraft2
+  hosts: minecraft2:minecraft
   become: true
 
   vars:
     minecraft_config_paths:
-      minecraft: /home/izaman/MinecraftServer
-      minecraft2: /home/izaman/MCServer
+      minecraft2: /home/izaman/MinecraftServer
+      minecraft: /home/izaman/MCServer
 
   tasks:
     - name: Create local Minecraft backup folder

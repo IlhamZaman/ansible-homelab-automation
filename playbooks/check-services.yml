@@ -97,8 +97,8 @@
         msg: "nginx is {{ nginx_status.status.ActiveState | default('not found') }}"
 
 
-- name: Check Fedora Kuma and Homepage services
-  hosts: fedora_servers
+- name: Check Kuma and Homepage services
+  hosts: redhat_servers:&kuma-homepage
   become: true
   tasks:
     - name: Check Homepage service

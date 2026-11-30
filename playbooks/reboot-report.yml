@@ -39,30 +39,30 @@
       when: not reboot_required.stat.exists
 
 
-- name: Check reboot requirements on Fedora VMs
-  hosts: fedora_servers
+- name: Check reboot requirements on Red Hat-family VMs
+  hosts: redhat_servers
   become: true
   tasks:
-    - name: Check if reboot is required on Fedora
+    - name: Check if reboot is required on Red Hat-family VMs
       ansible.builtin.command: needs-restarting -r
-      register: fedora_reboot_check
+      register: redhat_reboot_check
       failed_when: false
       changed_when: false
 
-    - name: Report Fedora reboot requirement
+    - name: Report Red Hat-family reboot requirement
       ansible.builtin.debug:
         msg: "{{ inventory_hostname }} requires a reboot."
-      when: fedora_reboot_check.rc == 1
+      when: redhat_reboot_check.rc == 1
 
-    - name: Report no Fedora reboot required
+    - name: Report no Red Hat-family reboot required
       ansible.builtin.debug:
         msg: "{{ inventory_hostname }} does not require a reboot."
-      when: fedora_reboot_check.rc == 0
+      when: redhat_reboot_check.rc == 0
 
-    - name: Report Fedora reboot check issue
+    - name: Report Red Hat-family reboot check issue
       ansible.builtin.debug:
-        msg: "{{ inventory_hostname }} reboot check could not be confirmed. Output: {{ fedora_reboot_check.stdout | default('') }} {{ fedora_reboot_check.stderr | default('') }}"
-      when: fedora_reboot_check.rc not in [0, 1]
+        msg: "{{ inventory_hostname }} reboot check could not be confirmed. Output: {{ redhat_reboot_check.stdout | default('') }} {{ redhat_reboot_check.stderr | default('') }}"
+      when: redhat_reboot_check.rc not in [0, 1]
 
 
 - name: Check reboot requirements on openSUSE VMs

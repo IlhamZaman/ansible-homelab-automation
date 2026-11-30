@@ -18,6 +18,7 @@ Installed using `pipx`, I use Ansible to automate the management of my Hyperviso
   - Personal Minecraft Server VMs (Debian 13.4)
   - Technitium DNS VM (openSUSE Leap)
   - Uptime Kuma / Homepage VM (Fedora Workstation 44)
+  - Gitea VM (Rocky Linux)
 - Network: Private homelab LAN with no public SSH exposure
 - Remote Access: Local SSH access through SSH keys only
 - SSH Verification: Strict SSH host-key checking using a dedicated Ansible `known_hosts` file
@@ -33,9 +34,9 @@ Installed using `pipx`, I use Ansible to automate the management of my Hyperviso
 | `hermes_servers` | Ubuntu-based Hermes Agent VM |
 | `debian_servers` | Debian-based services such as the three Jellyfin K3s nodes, Immich, and Minecraft |
 | `monitoring_servers` | Debian LXC running Prometheus, Grafana, and monitoring exporters |
-| `fedora_servers` | Fedora-based services such as Uptime Kuma and Homepage |
+| `redhat_servers` | Red Hat-family services such as Uptime Kuma, Homepage, and Gitea |
 | `opensuse_servers` | openSUSE-based services such as Technitium DNS |
-| `linux_servers` | Combined Ubuntu, Debian, Fedora, and openSUSE systems |
+| `linux_servers` | Combined Ubuntu, Debian, Red Hat-family, and openSUSE systems |
 | `linux_maintenance_targets` | Linux systems, Proxmox, Monitoring LXC, and Management VM |
 | `maintenance_targets` | All systems included in the maintenance workflow |
 
@@ -52,7 +53,7 @@ Installed using `pipx`, I use Ansible to automate the management of my Hyperviso
 | `backup-configs.yml` | Backs up important configuration files from the Hypervisor, managed VMs, and LXCs | Keeps copies of SSH, hostname, fstab, service, Minecraft, and application configurations |
 | `update-all.yml` | Runs the individual update playbooks for all managed systems | Keeps the Hypervisor, VMs, LXC, TrueNAS, and Management VM patched |
 | `update-apt.yml` | Updates Ubuntu and Debian-based systems | Keeps Ubuntu, Debian, Hermes, and Monitoring systems patched |
-| `update-fedora.yml` | Updates Fedora-based systems | Keeps the Uptime Kuma / Homepage VM patched |
+| `update-redhat.yml` | Updates Red Hat-family systems | Keeps the Uptime Kuma / Homepage and Rocky Linux Gitea VMs patched |
 | `update-opensuse.yml` | Updates openSUSE-based systems | Keeps the Technitium DNS VM patched |
 | `update-management.yml` | Updates the AlmaLinux Management VM | Keeps the Ansible and Terraform control node patched |
 | `update-proxmox.yml` | Updates the Proxmox VE Hypervisor | Keeps the Hypervisor patched |
@@ -104,13 +105,15 @@ private_key_file = ~/.ssh/SSH-KEY-HERE
 
 [ssh_connection]
 ssh_args = -o UserKnownHostsFile=~/.ssh/known_hosts_ansible -o StrictHostKeyChecking=yes
-
+```
 
 ## Recent Configuration Updates
 
 I expanded the existing inventory to account for all three Jellyfin K3s nodes while retaining the original inventory groups. The `check-services.yml` playbook now validates K3s service status across the nodes, Kubernetes API and node readiness, Jellyfin deployment and pod readiness, its persistent volume and Longhorn volume health, and the externally accessible Jellyfin endpoint. I also updated the Uptime Kuma PM2 systemd check, baseline packages, AlmaLinux fact detection, and Oh My Zsh configuration.
 
 I added the `files/` templates required by the Oh My Zsh playbook and the `host_vars/kuma-homepage.yml` override from the active Ansible configuration. Local machine backups, recovery snapshots, and private `.git` metadata are intentionally excluded from this export.
+
+The Red Hat-family inventory group includes Fedora and Rocky Linux. Homepage and Uptime Kuma checks are limited to `kuma-homepage`. The Minecraft aliases are now `minecraft` for Server 1 and `minecraft2` for Server 2; configure their respective IP placeholders accordingly.
 
 ### Inventory Setup
 

@@ -16,7 +16,7 @@ ansible-playbook playbooks/backup-configs.yml
 
 echo "=== Updating Proxmox VE, Linux VMs, and Management VM ==="
 ansible-playbook playbooks/update-proxmox.yml
-ansible-playbook playbooks/update-fedora.yml
+ansible-playbook playbooks/update-redhat.yml
 ansible-playbook playbooks/update-opensuse.yml
 ansible-playbook playbooks/update-apt.yml
 ansible-playbook playbooks/update-management.yml

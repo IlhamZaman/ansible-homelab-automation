@@ -27,8 +27,8 @@
         update_cache: true
 
 
-- name: Install baseline packages on Fedora VMs
-  hosts: fedora_servers
+- name: Install baseline packages on Red Hat-family VMs
+  hosts: redhat_servers
   become: true
 
   tasks:
