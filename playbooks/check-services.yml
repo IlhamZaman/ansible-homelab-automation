@@ -97,31 +97,87 @@
         msg: "nginx is {{ nginx_status.status.ActiveState | default('not found') }}"
 
 
-- name: Check Kuma and Homepage services
-  hosts: redhat_servers:&kuma-homepage
+- name: Check Docker application health
+  hosts: kuma-homepage:immich:rocky-gitea:hermes-agent
   become: true
+  gather_facts: false
+  vars:
+    # Match repository names rather than fixed container names or image tags.
+    # Include the associated Compose project to check supporting services too.
+    docker_application_checks:
+      kuma-homepage:
+        - name: Homepage
+          match_pattern: '(^|/)homepage(:|@|$)'
+          min_containers: 1
+          http_url: "http://{{ ansible_host | default(inventory_hostname) }}:3000/"
+        - name: Uptime Kuma
+          match_pattern: '(^|/)uptime-kuma(:|@|$)'
+          min_containers: 1
+          http_url: "http://{{ ansible_host | default(inventory_hostname) }}:3001/"
+      immich:
+        - name: Immich
+          match_pattern: '(^|/)immich-server(:|@|$)'
+          min_containers: 4
+          http_url: "http://{{ ansible_host | default(inventory_hostname) }}:2283/api/server/ping"
+      rocky-gitea:
+        - name: Gitea
+          match_pattern: '(^|/)gitea(:|@|$)'
+          min_containers: 1
+          http_url: "http://{{ ansible_host | default(inventory_hostname) }}:3000/api/healthz"
+      hermes-agent:
+        - name: Honcho
+          match_pattern: '(^|[/:_-])honcho([:@_/-]|$)'
+          min_containers: 4
+          tcp_host: 127.0.0.1
+          tcp_port: 8000
   tasks:
-    - name: Check Homepage service
-      ansible.builtin.systemd:
-        name: homepage
-      register: homepage_status
-      failed_when: false
+    - name: Require Docker Engine to be active
+      ansible.builtin.command:
+        argv: [systemctl, is-active, docker]
       changed_when: false
 
-    - name: Show Homepage status
-      ansible.builtin.debug:
-        msg: "homepage is {{ homepage_status.status.ActiveState | default('not found') }}"
-
-    - name: Check PM2 service for Uptime Kuma
-      ansible.builtin.systemd:
-        name: pm2-izaman.service
-      register: pm2_status
-      failed_when: false
+    - name: Read Docker container inventory without environment variables
+      ansible.builtin.command:
+        argv:
+          - docker
+          - ps
+          - -a
+          - --format
+          - >-
+            {% raw %}{{.ID}}|{{.Image}}|{{.Names}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.oneoff"}}{% endraw %}
+      register: docker_inventory_raw
       changed_when: false
 
-    - name: Show PM2 service status
-      ansible.builtin.debug:
-        msg: "pm2-izaman.service is {{ pm2_status.status.ActiveState | default('not found') }}"
+    - name: Initialize container inventory and application failures
+      ansible.builtin.set_fact:
+        docker_inventory: []
+        docker_application_failures: []
+
+    - name: Record container identity and Compose ownership
+      ansible.builtin.set_fact:
+        docker_inventory: >-
+          {{ docker_inventory + [{'id': fields[0], 'image': fields[1],
+          'name': fields[2], 'project': fields[3]}] }}
+      vars:
+        fields: "{{ item.split('|') }}"
+      loop: "{{ docker_inventory_raw.stdout_lines }}"
+      loop_control:
+        label: "{{ fields[2] }}"
+      when: (fields[4] | lower) != 'true'
+
+    - name: Check each application and its Compose dependencies
+      ansible.builtin.include_tasks: tasks/check-docker-application.yml
+      loop: "{{ docker_application_checks[inventory_hostname] }}"
+      loop_control:
+        loop_var: docker_app
+        label: "{{ docker_app.name }}"
+
+    - name: Require all Docker application checks to pass
+      ansible.builtin.assert:
+        that:
+          - docker_application_failures | length == 0
+        fail_msg: "Unhealthy or unverifiable applications: {{ docker_application_failures | join('; ') }}"
+        success_msg: "All configured Docker application checks passed on {{ inventory_hostname }}"
 
 
 - name: Check Monitoring LXC services
@@ -182,7 +238,7 @@
       - jellyfin-k3s-ctrl-plane
 
   tasks:
-    - name: Require K3s service active on each cluster house
+    - name: Require K3s service active on each cluster node
       ansible.builtin.command:
         argv:
           - systemctl
@@ -417,6 +473,37 @@
       ansible.builtin.debug:
         msg: "{{ truenas_services_raw.stdout_lines }}"
       when: truenas_services_raw.rc == 0
+
+    - name: Query TrueNAS File Browser app state
+      ansible.builtin.raw: >-
+        /usr/bin/midclt call app.get_instance filebrowser
+      register: filebrowser_app_raw
+      changed_when: false
+      no_log: true
+
+    - name: Extract File Browser state without exposing app configuration
+      ansible.builtin.set_fact:
+        filebrowser_app_state: "{{ (filebrowser_app_raw.stdout | from_json).state | default('UNKNOWN') }}"
+      no_log: true
+
+    - name: Require File Browser app running
+      ansible.builtin.assert:
+        that:
+          - filebrowser_app_state == 'RUNNING'
+        fail_msg: "TrueNAS File Browser state is {{ filebrowser_app_state }}"
+        success_msg: "TrueNAS File Browser app is running"
+
+    - name: Check File Browser HTTPS listener from the Cloudflare gateway
+      ansible.builtin.wait_for:
+        host: "{{ hostvars[inventory_hostname].ansible_host | default(inventory_hostname) }}"
+        port: 30051
+        state: started
+        connect_timeout: 3
+        timeout: 10
+      delegate_to: cloudflare-gateway
+      become: false
+      changed_when: false
+
 
 - name: Check AlmaLinux Management VM services
   hosts: management_vm

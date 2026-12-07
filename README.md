@@ -49,7 +49,7 @@ Installed using `pipx`, I use Ansible to automate the management of my Hyperviso
 | `install-ohmyzsh.yml` | Installs and configures ZSH with Oh My Zsh, Powerlevel10k (SSH and local profiles), and plugins using the files/ templates | Allows for better shell control and customizability |
 | `health-check.yml` | Checks uptime, disk usage, memory usage, and failed services on managed Linux systems | Provides a quick health overview of VMs and LXCs |
 | `truenas-health-check.yml` | Checks TrueNAS middleware readiness, version, and active alerts | Provides a quick TrueNAS health overview |
-| `check-services.yml` | Checks the status of important services on managed systems | Verifies Proxmox, Nginx, Cloudflare Tunnel, Homepage, Uptime Kuma, Jellyfin K3s cluster readiness, deployment, PVC, Longhorn health, public Jellyfin endpoint, Technitium DNS, Prometheus, Grafana, and exporters |
+| `check-services.yml` | Checks the status of important services on managed systems | Verifies Proxmox, Nginx, Cloudflare Tunnel, Docker applications and their Compose dependencies, Jellyfin K3s and Longhorn, TrueNAS File Browser, Technitium DNS, Prometheus, Grafana, and exporters |
 | `backup-configs.yml` | Backs up important configuration files from the Hypervisor, managed VMs, and LXCs | Keeps copies of SSH, hostname, fstab, service, Minecraft, and application configurations |
 | `update-all.yml` | Runs the individual update playbooks for all managed systems | Keeps the Hypervisor, VMs, LXC, TrueNAS, and Management VM patched |
 | `update-apt.yml` | Updates Ubuntu and Debian-based systems | Keeps Ubuntu, Debian, Hermes, and Monitoring systems patched |
@@ -109,11 +109,11 @@ ssh_args = -o UserKnownHostsFile=~/.ssh/known_hosts_ansible -o StrictHostKeyChec
 
 ## Recent Configuration Updates
 
-I expanded the existing inventory to account for all three Jellyfin K3s nodes while retaining the original inventory groups. The `check-services.yml` playbook now validates K3s service status across the nodes, Kubernetes API and node readiness, Jellyfin deployment and pod readiness, its persistent volume and Longhorn volume health, and the externally accessible Jellyfin endpoint. I also updated the Uptime Kuma PM2 systemd check, baseline packages, AlmaLinux fact detection, and Oh My Zsh configuration.
+I expanded the existing inventory to account for all three Jellyfin K3s nodes while retaining the original inventory groups. The `check-services.yml` playbook now validates K3s service status across the nodes, Kubernetes API and node readiness, Jellyfin deployment and pod readiness, its persistent volume and Longhorn volume health, and the externally accessible Jellyfin endpoint. I also updated baseline packages, AlmaLinux fact detection, and Oh My Zsh configuration.
 
 I added the `files/` templates required by the Oh My Zsh playbook and the `host_vars/kuma-homepage.yml` override from the active Ansible configuration. Local machine backups, recovery snapshots, and private `.git` metadata are intentionally excluded from this export.
 
-The Red Hat-family inventory group includes Fedora and Rocky Linux. Homepage and Uptime Kuma checks are limited to `kuma-homepage`. The Minecraft aliases are now `minecraft` for Server 1 and `minecraft2` for Server 2; configure their respective IP placeholders accordingly.
+The Red Hat-family inventory group includes Fedora and Rocky Linux. Homepage and Uptime Kuma run in Docker on `kuma-homepage`; Uptime Kuma uses the rootless container image on the existing Docker Engine, replacing the former PM2 deployment. The Minecraft aliases are now `minecraft` for Server 1 and `minecraft2` for Server 2; configure their respective IP placeholders accordingly.
 
 ### Inventory Setup
 
@@ -126,3 +126,27 @@ ansible-playbook -i inventory.ini playbooks/check-services.yml
 ```
 
 The cluster check expects Kubernetes nodes named `jellyfin-main`, `jellyfin-failover`, and `jellyfin-k3s-control-plane`, and assumes the Jellyfin deployment is in namespace `media` with a `jellyfin-state` PVC backed by Longhorn. Adapt the check if those names change.
+
+
+### Containerized Application Health Checks
+
+The service-health playbook checks the following application deployments without restarting or modifying them:
+
+| Application | Inventory host | Health checks |
+|---|---|---|
+| Homepage | `kuma-homepage` | Docker runtime, configured container health checks, HTTP port 3000 |
+| Uptime Kuma | `kuma-homepage` | Docker runtime, configured container health checks, HTTP port 3001 |
+| Immich | `immich` | Docker runtime, Compose dependencies, configured health checks, `/api/server/ping` on port 2283 |
+| Gitea | `rocky-gitea` | Docker runtime, Compose dependencies, configured health checks, `/api/healthz` on port 3000 |
+| Honcho | `hermes-agent` | Docker runtime, Compose dependencies, configured health checks, local TCP port 8000 |
+| File Browser | `truenas` | TrueNAS middleware app state and TCP reachability of port 30051 from the gateway |
+| Jellyfin | Three K3s nodes | K3s services, API and node readiness, deployment, pods, PVC, Longhorn and public HTTPS endpoint |
+
+Docker checks discover containers using image/name patterns and Compose project labels rather than fixed container IDs or version tags. They include stopped containers, ignore Compose one-off containers, and fail if an expected application is missing, a matching container is stopped, or a configured Docker health check is not healthy. Containers without a Docker health check are reported as such, not falsely labeled healthy. The Honcho and File Browser TCP checks verify listener reachability, not authenticated application functionality. The minimum container counts reflect the Immich and Honcho four-container stacks. If a deployment layout changes, adjust `docker_application_checks` in `playbooks/check-services.yml`.
+
+The playbook uses only built-in Ansible modules and the existing Docker CLI, K3s CLI and TrueNAS middleware. Inventory placeholders must be configured locally; private addresses and SSH credentials are not included in the new checks. Existing native service checks remain unchanged.
+
+```bash
+ansible-playbook playbooks/check-services.yml --syntax-check
+ansible-playbook playbooks/check-services.yml
+```

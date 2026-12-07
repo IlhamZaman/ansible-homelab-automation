@@ -1,0 +1,91 @@
+---
+# Included by check-services.yml. All probes are read-only.
+- name: Check {{ docker_app.name }}
+  block:
+    - name: Identify primary application containers
+      ansible.builtin.set_fact:
+        docker_primary: >-
+          {{ ((docker_inventory | selectattr('image', 'search', docker_app.match_pattern) | list)
+          + (docker_inventory | selectattr('name', 'search', docker_app.match_pattern) | list))
+          | unique(attribute='id') | list }}
+
+    - name: Require the application to exist
+      ansible.builtin.assert:
+        that:
+          - docker_primary | length > 0
+        fail_msg: "No matching {{ docker_app.name }} containers found"
+
+    - name: Identify application Compose projects
+      ansible.builtin.set_fact:
+        docker_projects: "{{ docker_primary | map(attribute='project') | reject('equalto', '') | unique | list }}"
+
+    - name: Include supporting containers in the same Compose projects
+      ansible.builtin.set_fact:
+        docker_members: >-
+          {{ (docker_primary + (docker_inventory | selectattr('project', 'in', docker_projects) | list))
+          | unique(attribute='id') | list }}
+
+    - name: Require the expected minimum number of containers
+      ansible.builtin.assert:
+        that:
+          - docker_members | length >= docker_app.min_containers
+        fail_msg: >-
+          {{ docker_app.name }} has {{ docker_members | length }} containers;
+          expected at least {{ docker_app.min_containers }}
+
+    - name: Inspect runtime and health status only
+      ansible.builtin.command:
+        argv:
+          - docker
+          - inspect
+          - --format
+          - >-
+            {% raw %}{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}{% endraw %}
+          - "{{ item.id }}"
+      loop: "{{ docker_members }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: docker_member_status
+      changed_when: false
+
+    - name: Require running containers and passing configured health checks
+      ansible.builtin.assert:
+        that:
+          - item.stdout.split('|')[0] == 'running'
+          - item.stdout.split('|')[1] in ['healthy', 'not-configured']
+        fail_msg: "{{ docker_app.name }} / {{ item.item.name }}: {{ item.stdout }}"
+        success_msg: "{{ docker_app.name }} / {{ item.item.name }}: {{ item.stdout }}"
+      loop: "{{ docker_member_status.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Check application HTTP endpoint
+      ansible.builtin.uri:
+        url: "{{ docker_app.http_url }}"
+        method: GET
+        status_code: 200
+        follow_redirects: safe
+        return_content: false
+        timeout: 10
+        use_proxy: false
+      when: docker_app.http_url is defined
+      changed_when: false
+
+    - name: Check local application TCP listener
+      ansible.builtin.wait_for:
+        host: "{{ docker_app.tcp_host }}"
+        port: "{{ docker_app.tcp_port }}"
+        state: started
+        connect_timeout: 3
+        timeout: 10
+      when: docker_app.tcp_port is defined
+      changed_when: false
+
+    - name: Report application health
+      ansible.builtin.debug:
+        msg: "{{ docker_app.name }}: {{ docker_members | length }} running container(s); configured health checks and endpoint probe passed"
+  rescue:
+    - name: Record application failure and continue remaining checks
+      ansible.builtin.set_fact:
+        docker_application_failures: >-
+          {{ docker_application_failures + [docker_app.name ~ ' (' ~ ansible_failed_task.name ~ ')'] }}
